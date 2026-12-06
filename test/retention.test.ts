@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test"
+import {
+  applyBudget,
+  dedupe,
+  hasLanguageMarkers,
+  reminderBlock,
+  retentionBlock,
+  score,
+  type RetainedEntry,
+} from "../src/retention"
+
+const entry = (text: string, overrides: Partial<RetainedEntry> = {}): RetainedEntry => ({
+  text,
+  addedAt: overrides.addedAt ?? 1000,
+  survived: overrides.survived ?? 0,
+  pinned: overrides.pinned ?? false,
+})
+
+describe("language markers", () => {
+  test("detects Chinese constraint markers", () => {
+    expect(hasLanguageMarkers("密码规则：16位，必须含特殊符号，禁止用 bcrypt")).toBe(true)
+    expect(hasLanguageMarkers("不要动 config 文件")).toBe(true)
+  })
+  test("detects English constraint markers", () => {
+    expect(hasLanguageMarkers("Never use bcrypt for hashing")).toBe(true)
+  })
+  test("plain chatter is not marked", () => {
+    expect(hasLanguageMarkers("lol ok sounds good")).toBe(false)
+  })
+})
+
+describe("dedupe", () => {
+  test("merges same-text entries keeping the newest timestamp and longest text", () => {
+    const merged = dedupe([entry("password rule: 16 chars", { addedAt: 100 })], [
+      entry("password rule: 16 chars", { addedAt: 200 }),
+    ])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]!.addedAt).toBe(200)
+  })
+  test("merges pins", () => {
+    const merged = dedupe([entry("rule A", { pinned: false })], [entry("rule A", { pinned: true })])
+    expect(merged[0]!.pinned).toBe(true)
+  })
+  test("keeps distinct texts separate", () => {
+    const merged = dedupe([entry("rule A")], [entry("rule B")])
+    expect(merged).toHaveLength(2)
+  })
+})
+
+describe("budget", () => {
+  test("pinned entries outrank plain chatter when the budget is tight", () => {
+    const entries = [
+      entry("chat chatter one without any markers", { addedAt: 100 }),
+      entry("chat chatter two without any markers", { addedAt: 200 }),
+      entry("must keep: the deployment constraint", { addedAt: 300, pinned: true }),
+    ]
+    const kept = applyBudget(entries, 100)
+    expect(kept.map(e => e.text)).toContain("must keep: the deployment constraint")
+    expect(kept.length).toBe(2)
+  })
+  test("entries that survived compactions outrank fresh chatter", () => {
+    const entries = [
+      entry("fresh chatter without markers", { addedAt: 500 }),
+      entry("older constraint with markers: must not use bcrypt", { addedAt: 100, survived: 3 }),
+    ]
+    const kept = applyBudget(entries, 90)
+    expect(kept.map(e => e.text)).toContain("older constraint with markers: must not use bcrypt")
+  })
+})
+
+describe("blocks", () => {
+  test("reminder block instructs verbatim preservation", () => {
+    const block = reminderBlock([entry("禁止用 bcrypt", { pinned: true })])
+    expect(block).toContain("[Compaction Guard]")
+    expect(block).toContain("MUST be preserved")
+    expect(block).toContain("禁止用 bcrypt")
+  })
+  test("retention block lists entries with pin markers", () => {
+    const block = retentionBlock([entry("禁止用 bcrypt", { pinned: true }), entry("normal note")])
+    expect(block).toContain("[Compaction Guard]")
+    expect(block).toContain("📌 禁止用 bcrypt")
+    expect(block).toContain("normal note")
+  })
+  test("budget truncates the block", () => {
+    const long = "x".repeat(500)
+    const block = retentionBlock([entry(long), entry(long, { addedAt: 2 }), entry(long, { addedAt: 3 })], 300)
+    expect(block.length).toBeLessThan(1200)
+  })
+})
+
+describe("score", () => {
+  test("pinned + markers beats plain", () => {
+    const all = [entry("plain"), entry("must keep", { pinned: true })]
+    expect(score(all[1]!, all)).toBeGreaterThan(score(all[0]!, all))
+  })
+})
