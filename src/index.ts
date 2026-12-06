@@ -18,6 +18,8 @@ import {
   type RetainedEntry,
 } from "./retention.js"
 
+import type { PluginV2 } from "@opencode/plugin"
+
 const STORAGE_PREFIX = "compaction-guard/"
 const MAX_TOTAL_CHARS = 8_000
 const REMINDER_TOP_K = 8
