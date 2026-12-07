@@ -15,7 +15,9 @@ import {
   hasLanguageMarkers,
   retentionBlock,
   reminderBlock,
+  staleKeys,
   type RetainedEntry,
+  type StoredRecordShape,
 } from "./retention.js"
 
 const STORAGE_PREFIX = "compaction-guard/"
@@ -46,6 +48,11 @@ export interface GuardContext {
     get(key: string): Promise<unknown>
     set(key: string, value: unknown): Promise<void>
     remove(key: string): Promise<void>
+    /** Optional in older hosts; enables cross-session GC sweeps. */
+    scan?(options: { prefix: string }): Promise<{
+      entries: { key: string; value: unknown }[]
+      next?: string
+    }>
   }
   options: Record<string, unknown>
 }
@@ -78,6 +85,12 @@ export default {
 
 async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
   const maxChars = typeof context.options.maxChars === "number" ? context.options.maxChars : MAX_TOTAL_CHARS
+  // Cross-session GC: stored records older than retentionDays (and empty records) are removed
+  // whenever a sweep runs. 0 disables GC. Default 30 days.
+  const retentionDays =
+    typeof context.options.retentionDays === "number" && context.options.retentionDays >= 0
+      ? context.options.retentionDays
+      : 30
   const disposed = { value: false }
   const key = (sessionID: string) => `${STORAGE_PREFIX}${sessionID}`
 
@@ -91,6 +104,32 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
     if (disposed.value) return
     record.updatedAt = Date.now()
     await context.storage.set(key(sessionID), record)
+  }
+
+  /** Best-effort cross-session GC: drop expired or empty records via paginated storage.scan. */
+  async function sweepExpired(): Promise<void> {
+    if (disposed.value) return
+    const scan = context.storage.scan
+    if (!scan) return
+    try {
+      let cursor: string | undefined
+      do {
+        const page = await scan.call(
+          context.storage,
+          cursor ? { prefix: STORAGE_PREFIX, after: cursor } : { prefix: STORAGE_PREFIX },
+        )
+        const items = (page.entries ?? []).map(entry => ({
+          key: entry.key,
+          record: entry.value as StoredRecordShape,
+        }))
+        for (const stale of staleKeys(items, Date.now(), retentionDays)) {
+          await context.storage.remove(stale)
+        }
+        cursor = page.next
+      } while (cursor)
+    } catch {
+      // GC is best-effort; a missing or broken scan must never break the session.
+    }
   }
 
   // --- compaction hook: capture user verbatims + remind the summarizer ---
@@ -116,6 +155,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
       if (!event.system.some(part => part.text.includes("[Compaction Guard]"))) {
         event.system.push({ type: "text", text: reminderBlock(budgeted.slice(0, REMINDER_TOP_K)) })
       }
+
+      // Cross-session GC piggybacks on compaction: sweeps are rare and bounded.
+      await sweepExpired()
     })
   } catch {
     // Host predates the session compaction hook.
@@ -160,6 +202,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
   } catch {
     // Command registration is best-effort.
   }
+
+  // Initial sweep at load: clears residue from sessions that will never compact again.
+  await sweepExpired()
 
   return () => {
     disposed.value = true

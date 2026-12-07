@@ -33,6 +33,7 @@ opencode plugin -g opencode-compaction-guard
 | option | default | meaning |
 |---|---|---|
 | `maxChars` | `8000` | verbatim retention budget (chars) per session |
+| `retentionDays` | `30` | stored records older than this are removed by the GC sweep; `0` disables GC. Pins affect budget eviction only — the TTL is a privacy-first hard bound applied to every record |
 
 Mark a message as pinned by prefixing it with `!!` — pinned statements survive every compaction.
 

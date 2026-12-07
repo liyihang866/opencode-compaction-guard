@@ -31,6 +31,16 @@ export interface GuardContext {
         get(key: string): Promise<unknown>;
         set(key: string, value: unknown): Promise<void>;
         remove(key: string): Promise<void>;
+        /** Optional in older hosts; enables cross-session GC sweeps. */
+        scan?(options: {
+            prefix: string;
+        }): Promise<{
+            entries: {
+                key: string;
+                value: unknown;
+            }[];
+            next?: string;
+        }>;
     };
     options: Record<string, unknown>;
 }

@@ -6,6 +6,7 @@ import {
   reminderBlock,
   retentionBlock,
   score,
+  staleKeys,
   type RetainedEntry,
 } from "../src/retention"
 
@@ -44,6 +45,67 @@ describe("dedupe", () => {
   test("keeps distinct texts separate", () => {
     const merged = dedupe([entry("rule A")], [entry("rule B")])
     expect(merged).toHaveLength(2)
+  })
+})
+
+describe("staleKeys (cross-session GC)", () => {
+  const day = 86_400_000
+  const now = 1_000_000_000_000
+
+  test("evicts records older than the retention window", () => {
+    const keys = staleKeys(
+      [{ key: "compaction-guard/ses_old", record: { entries: [entry("rule")], updatedAt: now - 31 * day } }],
+      now,
+      30,
+    )
+    expect(keys).toEqual(["compaction-guard/ses_old"])
+  })
+
+  test("keeps records inside the window", () => {
+    const keys = staleKeys(
+      [{ key: "compaction-guard/ses_new", record: { entries: [entry("rule")], updatedAt: now - 29 * day } }],
+      now,
+      30,
+    )
+    expect(keys).toEqual([])
+  })
+
+  test("boundary: a record exactly at the cutoff is kept", () => {
+    const keys = staleKeys(
+      [{ key: "compaction-guard/ses_edge", record: { entries: [entry("rule")], updatedAt: now - 30 * day } }],
+      now,
+      30,
+    )
+    expect(keys).toEqual([])
+  })
+
+  test("evicts empty records regardless of age", () => {
+    expect(staleKeys([{ key: "a", record: { entries: [], updatedAt: now } }], now, 30)).toEqual(["a"])
+    expect(staleKeys([{ key: "b", record: { updatedAt: now } }], now, 30)).toEqual(["b"])
+  })
+
+  test("keeps records whose updatedAt is missing or invalid", () => {
+    expect(staleKeys([{ key: "a", record: { entries: [entry("rule")] } }], now, 30)).toEqual([])
+  })
+
+  test("pins do not exempt a record from the TTL (privacy-first hard bound)", () => {
+    const keys = staleKeys(
+      [
+        {
+          key: "compaction-guard/ses_pinned",
+          record: { entries: [{ ...entry("pinned rule"), pinned: true }], updatedAt: now - 90 * day },
+        },
+      ],
+      now,
+      30,
+    )
+    expect(keys).toEqual(["compaction-guard/ses_pinned"])
+  })
+
+  test("retentionDays <= 0 disables GC entirely", () => {
+    const items = [{ key: "a", record: { entries: [entry("rule")], updatedAt: 1 } }]
+    expect(staleKeys(items, now, 0)).toEqual([])
+    expect(staleKeys(items, now, -1)).toEqual([])
   })
 })
 

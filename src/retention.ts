@@ -18,6 +18,33 @@ export interface RetainedEntry {
   pinned: boolean
 }
 
+/** Shape of a per-session stored record, as far as GC cares. */
+export interface StoredRecordShape {
+  entries?: RetainedEntry[]
+  updatedAt?: number
+}
+
+/**
+ * Cross-session GC: which stored records should be deleted now.
+ * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;
+ * empty records are litter and always evicted; records without a usable timestamp are kept
+ * (never delete data we cannot judge). `retentionDays <= 0` disables GC entirely.
+ */
+export function staleKeys(
+  items: { key: string; record: StoredRecordShape }[],
+  now: number,
+  retentionDays: number,
+): string[] {
+  if (!(retentionDays > 0)) return []
+  const cutoff = now - retentionDays * 86_400_000
+  return items
+    .filter(({ record }) => {
+      if (!record || !Array.isArray(record.entries) || record.entries.length === 0) return true
+      return typeof record.updatedAt === "number" && record.updatedAt < cutoff
+    })
+    .map(({ key }) => key)
+}
+
 /** Priority score, higher = keep longer. Mirrors the agreed ordering:
  *  explicit pin > repeated emphasis (≥2 similar) > session-tail unfinished > language markers > recency. */
 export function score(entry: RetainedEntry, allEntries: RetainedEntry[]): number {

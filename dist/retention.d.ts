@@ -16,6 +16,21 @@ export interface RetainedEntry {
     /** Explicit user marking (prefix `!!` or /guard keep). */
     pinned: boolean;
 }
+/** Shape of a per-session stored record, as far as GC cares. */
+export interface StoredRecordShape {
+    entries?: RetainedEntry[];
+    updatedAt?: number;
+}
+/**
+ * Cross-session GC: which stored records should be deleted now.
+ * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;
+ * empty records are litter and always evicted; records without a usable timestamp are kept
+ * (never delete data we cannot judge). `retentionDays <= 0` disables GC entirely.
+ */
+export declare function staleKeys(items: {
+    key: string;
+    record: StoredRecordShape;
+}[], now: number, retentionDays: number): string[];
 /** Priority score, higher = keep longer. Mirrors the agreed ordering:
  *  explicit pin > repeated emphasis (≥2 similar) > session-tail unfinished > language markers > recency. */
 export declare function score(entry: RetainedEntry, allEntries: RetainedEntry[]): number;
