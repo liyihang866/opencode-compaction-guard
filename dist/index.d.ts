@@ -59,3 +59,10 @@ declare const _default: {
 };
 export default _default;
 declare function setupGuard(context: GuardContext): Promise<(() => void) | void>;
+/**
+ * Extract the verbatim text of a user message from either host shape:
+ *  - current host: `{ id, role: "user", content: Array<{ type: "text", text }> }` (as sent to compaction hooks)
+ *  - defensive fallback: `{ type: "user", text: string }`
+ * Returns undefined for non-user messages and for user messages without text parts.
+ */
+export declare function userMessageText(message: unknown): string | undefined;

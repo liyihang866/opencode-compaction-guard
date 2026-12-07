@@ -37,7 +37,10 @@ async function setupGuard(context) {
         await context.session.hook("compaction", async (event) => {
             if (disposed.value)
                 return;
-            const incoming = event.messages.filter(isUserMessage).map(toEntry);
+            const incoming = event.messages
+                .map(userMessageText)
+                .filter((text) => typeof text === "string" && text.length > 0)
+                .map(text => toEntry({ text }));
             if (incoming.length === 0)
                 return;
             const record = await load(event.sessionID);
@@ -101,12 +104,36 @@ async function setupGuard(context) {
         disposed.value = true;
     };
 }
-/** Message roles that carry user intent. Assistant/tool content is left to the native summarizer. */
-function isUserMessage(message) {
-    return (typeof message === "object" &&
-        message !== null &&
-        message.type === "user" &&
-        typeof message.text === "string");
+/**
+ * Extract the verbatim text of a user message from either host shape:
+ *  - current host: `{ id, role: "user", content: Array<{ type: "text", text }> }` (as sent to compaction hooks)
+ *  - defensive fallback: `{ type: "user", text: string }`
+ * Returns undefined for non-user messages and for user messages without text parts.
+ */
+export function userMessageText(message) {
+    if (typeof message !== "object" || message === null)
+        return undefined;
+    const m = message;
+    const isUser = (typeof m.role === "string" && m.role === "user") ||
+        (m.type === "user" && typeof m.text === "string");
+    if (!isUser)
+        return undefined;
+    if (typeof m.text === "string")
+        return m.text;
+    if (Array.isArray(m.content)) {
+        const text = m.content
+            .filter((part) => typeof part === "object" &&
+            part !== null &&
+            part.type === "text" &&
+            typeof part.text === "string")
+            .map(part => part.text)
+            .join("\n")
+            .trim();
+        return text.length > 0 ? text : undefined;
+    }
+    if (typeof m.content === "string")
+        return m.content;
+    return undefined;
 }
 function toEntry(message) {
     const pinned = /^\s*!!/.test(message.text);
