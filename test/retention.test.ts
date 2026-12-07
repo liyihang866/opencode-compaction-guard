@@ -3,6 +3,7 @@ import {
   applyBudget,
   dedupe,
   hasLanguageMarkers,
+  looksLikeHostInjected,
   reminderBlock,
   retentionBlock,
   score,
@@ -45,6 +46,27 @@ describe("dedupe", () => {
   test("keeps distinct texts separate", () => {
     const merged = dedupe([entry("rule A")], [entry("rule B")])
     expect(merged).toHaveLength(2)
+  })
+})
+
+describe("looksLikeHostInjected (role:user pollution filter)", () => {
+  test("matches this plugin's own synthetic output", () => {
+    expect(looksLikeHostInjected("Compaction Guard: nothing preserved yet for this session")).toBe(true)
+    expect(looksLikeHostInjected("Compaction Guard — 2 preserved statement(s):\n1. rule")).toBe(false) // "—", not ":"
+    expect(looksLikeHostInjected("[Compaction Guard] Verbatim user statements...")).toBe(true)
+  })
+  test("matches compaction checkpoint replays", () => {
+    expect(looksLikeHostInjected("<conversation-checkpoint>\n<summary>...")).toBe(true)
+  })
+  test("matches opencode output-limit notices", () => {
+    expect(looksLikeHostInjected("Your last response hit the output token limit (stop reason: length).")).toBe(true)
+  })
+  test("does not match real user statements", () => {
+    expect(looksLikeHostInjected("请记住：部署目标必须是 us-east-1。")).toBe(false)
+    expect(looksLikeHostInjected("我说的 Compaction Guard 是个插件名")).toBe(false) // mention, not prefix
+  })
+  test("leading whitespace is tolerated", () => {
+    expect(looksLikeHostInjected("  Compaction Guard: x")).toBe(true)
   })
 })
 

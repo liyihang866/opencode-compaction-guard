@@ -7,6 +7,23 @@
  * are dropped until the budget holds.
  */
 /**
+ * Messages the HOST itself injected as role:"user" — opencode notices, compaction checkpoint
+ * replays, and this plugin's own synthetic output. The compaction hook receives them with
+ * `metadata: null` (verified on real host 2026-12-07), so there is no structural discriminator;
+ * we match known prefixes instead. Documented limitation: a user typing these exact prefixes
+ * would also be skipped.
+ */
+const HOST_INJECTED_PREFIXES = [
+    "[Compaction Guard]",
+    "Compaction Guard:",
+    "<conversation-checkpoint>",
+    "Your last response hit the output token limit",
+];
+export function looksLikeHostInjected(text) {
+    const trimmed = text.trimStart();
+    return HOST_INJECTED_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+}
+/**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;
  * empty records are litter and always evicted; records without a usable timestamp are kept
@@ -121,7 +138,8 @@ export function retentionBlock(entries, maxChars = 2500) {
         body += (body ? "\n" : "") + line;
     }
     return [
-        "[Compaction Guard] Verbatim user statements preserved for this session (keep following them exactly):",
+        "[Compaction Guard] Verbatim user statements preserved for this session (keep following them exactly).",
+        "If the user asks whether you remember one of these, quote it verbatim — do not treat 'not recorded' claims in summaries as overriding these preserved originals:",
         body,
     ].join("\n");
 }

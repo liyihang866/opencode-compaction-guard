@@ -13,6 +13,7 @@ import {
   applyBudget,
   dedupe,
   hasLanguageMarkers,
+  looksLikeHostInjected,
   retentionBlock,
   reminderBlock,
   staleKeys,
@@ -21,6 +22,7 @@ import {
 } from "./retention.js"
 
 const STORAGE_PREFIX = "compaction-guard/"
+const GC_META_KEY = `${STORAGE_PREFIX}_gc`
 const MAX_TOTAL_CHARS = 8_000
 const REMINDER_TOP_K = 8
 
@@ -106,29 +108,53 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
     await context.storage.set(key(sessionID), record)
   }
 
-  /** Best-effort cross-session GC: drop expired or empty records via paginated storage.scan. */
+  /**
+   * Best-effort cross-session GC: drop expired or empty records via paginated storage.scan.
+   * Writes a `_gc` meta record so /guard can surface sweep status — GC must never fail silently.
+   */
   async function sweepExpired(): Promise<void> {
     if (disposed.value) return
-    const scan = context.storage.scan
-    if (!scan) return
+    const status: Record<string, unknown> = { lastSweepAt: Date.now() }
     try {
+      if (retentionDays <= 0) {
+        await context.storage.set(GC_META_KEY, { ...status, disabled: true })
+        return
+      }
+      const scan = context.storage.scan
+      if (!scan) {
+        await context.storage.set(GC_META_KEY, { ...status, ok: false, error: "scan unavailable in host" })
+        return
+      }
       let cursor: string | undefined
+      let scanned = 0
+      let removed = 0
       do {
         const page = await scan.call(
           context.storage,
           cursor ? { prefix: STORAGE_PREFIX, after: cursor } : { prefix: STORAGE_PREFIX },
         )
-        const items = (page.entries ?? []).map(entry => ({
-          key: entry.key,
-          record: entry.value as StoredRecordShape,
-        }))
-        for (const stale of staleKeys(items, Date.now(), retentionDays)) {
-          await context.storage.remove(stale)
+        for (const entry of page.entries ?? []) {
+          if (entry.key === GC_META_KEY) continue // the meta record must not evict itself
+          scanned++
+          const stale = staleKeys(
+            [{ key: entry.key, record: entry.value as StoredRecordShape }],
+            Date.now(),
+            retentionDays,
+          )
+          if (stale.length > 0) {
+            await context.storage.remove(entry.key)
+            removed++
+          }
         }
         cursor = page.next
       } while (cursor)
-    } catch {
-      // GC is best-effort; a missing or broken scan must never break the session.
+      await context.storage.set(GC_META_KEY, { ...status, ok: true, scanned, removed })
+    } catch (e) {
+      try {
+        await context.storage.set(GC_META_KEY, { lastSweepAt: Date.now(), ok: false, error: String(e) })
+      } catch {
+        // storage itself is broken; nothing more we can do
+      }
     }
   }
 
@@ -139,6 +165,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
       const incoming = event.messages
         .map(userMessageText)
         .filter((text): text is string => typeof text === "string" && text.length > 0)
+        // role:"user" is polluted by host-injected content (notices, checkpoint replays, our own
+        // synthetics); capturing those would preserve noise verbatim. See looksLikeHostInjected.
+        .filter(text => !looksLikeHostInjected(text))
         .map(text => toEntry({ text }))
       if (incoming.length === 0) return
 
@@ -177,6 +206,24 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
     // Host predates the context hook.
   }
 
+  /** GC status surfaced in /guard output — sweep failures must be visible, never silent. */
+  async function gcNote(): Promise<string> {
+    try {
+      const gc = (await context.storage.get(GC_META_KEY)) as
+        | { disabled?: boolean; ok?: boolean; removed?: number; lastSweepAt?: number; error?: string }
+        | undefined
+      if (!gc) return ""
+      if (gc.disabled) return "\n(GC disabled: retentionDays=0)"
+      if (gc.ok === false)
+        return `\n(GC last sweep FAILED: ${gc.error ?? "unknown"} — GC is best-effort; capture and audit are unaffected)`
+      if (gc.lastSweepAt)
+        return `\n(GC last sweep ${new Date(gc.lastSweepAt).toLocaleString()}, removed ${gc.removed ?? 0})`
+      return ""
+    } catch {
+      return ""
+    }
+  }
+
   // --- /guard command: audit ---
   try {
     await context.command.transform(editor => {
@@ -186,7 +233,7 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
         execute: async input => {
           const record = (await context.storage.get(key(input.sessionID))) as SessionRecord | undefined
           const entries = record?.entries ?? []
-          const report =
+          const body =
             entries.length === 0
               ? "Compaction Guard: nothing preserved yet for this session (no compaction has run, or nothing was captured)."
               : [
@@ -195,6 +242,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
                     (e, i) => `${i + 1}. ${e.pinned ? "📌 " : ""}${e.text} (survived ${e.survived} compaction(s))`,
                   ),
                 ].join("\n")
+          const report =
+            `${body}\n\nPlease relay the text above to the user verbatim — do not add, drop, or paraphrase entries. ` +
+            `The user may not see this message directly.${await gcNote()}`
           await context.session.synthetic({ sessionID: input.sessionID, text: report })
         },
       })
