@@ -16,6 +16,7 @@
 const HOST_INJECTED_PREFIXES = [
     "[Compaction Guard]",
     "Compaction Guard:",
+    "Compaction Guard —",
     "<conversation-checkpoint>",
     "Your last response hit the output token limit",
 ];
@@ -26,8 +27,10 @@ export function looksLikeHostInjected(text) {
 /**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;
- * empty records are litter and always evicted; records without a usable timestamp are kept
- * (never delete data we cannot judge). `retentionDays <= 0` disables GC entirely.
+ * records with an EMPTY entries array are litter and always evicted. Records whose shape we
+ * cannot recognize (missing entries, foreign objects, corrupt values) are NEVER deleted —
+ * "never delete data we cannot judge" applies to shape as well as timestamp.
+ * `retentionDays <= 0` disables GC entirely.
  */
 export function staleKeys(items, now, retentionDays) {
     if (!(retentionDays > 0))
@@ -35,22 +38,26 @@ export function staleKeys(items, now, retentionDays) {
     const cutoff = now - retentionDays * 86_400_000;
     return items
         .filter(({ record }) => {
-        if (!record || !Array.isArray(record.entries) || record.entries.length === 0)
-            return true;
+        if (!record || typeof record !== "object")
+            return false; // unknown shape: keep
+        if (!Array.isArray(record.entries))
+            return false; // unknown shape: keep
+        if (record.entries.length === 0)
+            return true; // empty: litter
         return typeof record.updatedAt === "number" && record.updatedAt < cutoff;
     })
         .map(({ key }) => key);
 }
-/** Priority score, higher = keep longer. Mirrors the agreed ordering:
- *  explicit pin > repeated emphasis (≥2 similar) > session-tail unfinished > language markers > recency. */
+/** Priority score, higher = keep longer. Mirrors the documented ordering:
+ *  explicit pin > language markers > survived compactions > recency.
+ *  ("Repeated emphasis" is unobservable here: dedupe merges identical texts before scoring,
+ *   so emphasisCount could never exceed 1 in the real pipeline — see CHANGELOG 0.2.1.) */
 export function score(entry, allEntries) {
     let score = 0;
     if (entry.pinned)
         score += 100;
     if (hasLanguageMarkers(entry.text))
         score += 20;
-    if (emphasisCount(entry.text, allEntries) >= 2)
-        score += 30;
     score += Math.min(30, recencyScore(entry.addedAt, allEntries));
     score += Math.min(10, entry.survived * 2); // survived compactions are proven-valuable
     return score;
@@ -62,10 +69,6 @@ function recencyScore(addedAt, all) {
     const span = Math.max(1, newest - oldest);
     return Math.round(((addedAt - oldest) / span) * 30);
 }
-function emphasisCount(text, all) {
-    const norm = normalize(text);
-    return all.filter(e => normalize(e.text) === norm).length;
-}
 function normalize(text) {
     return text.replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -75,7 +78,10 @@ export function hasLanguageMarkers(text) {
     const lower = text.toLowerCase();
     return zh.some(w => text.includes(w)) || en.some(w => lower.includes(w));
 }
-/** Apply the verbatim budget: rank by score, keep the highest until the budget holds. */
+/** Apply the verbatim budget: rank by score, keep the highest until the budget holds.
+ *  Pinned statements bypass the budget entirely (the user explicitly demanded them, README
+ *  promises they survive every compaction). Oversized unpinned entries are truncated with an
+ *  explicit marker instead of vanishing silently. */
 export function applyBudget(entries, maxChars) {
     const ranked = [...entries]
         .map(entry => ({ entry, score: score(entry, entries) }))
@@ -84,10 +90,22 @@ export function applyBudget(entries, maxChars) {
     let used = 0;
     for (const { entry } of ranked) {
         const size = entry.text.length;
-        if (used + size > maxChars)
+        if (entry.pinned) {
+            kept.push(entry);
+            used += size;
             continue;
-        kept.push(entry);
-        used += size;
+        }
+        if (used + size <= maxChars) {
+            kept.push(entry);
+            used += size;
+            continue;
+        }
+        const room = Math.max(0, maxChars - used);
+        const cap = Math.min(800, room);
+        if (cap >= 80) {
+            kept.push({ ...entry, text: entry.text.slice(0, cap) + `…[truncated ${size - cap} chars]` });
+            used += cap;
+        }
     }
     return kept.sort((a, b) => a.addedAt - b.addedAt);
 }

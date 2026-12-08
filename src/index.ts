@@ -16,6 +16,7 @@ import {
   looksLikeHostInjected,
   retentionBlock,
   reminderBlock,
+  score,
   staleKeys,
   type RetainedEntry,
   type StoredRecordShape,
@@ -23,6 +24,8 @@ import {
 
 const STORAGE_PREFIX = "compaction-guard/"
 const GC_META_KEY = `${STORAGE_PREFIX}_gc`
+const STATUS_META_KEY = `${STORAGE_PREFIX}_status`
+const MAX_SWEEP_PAGES = 50
 const MAX_TOTAL_CHARS = 8_000
 const REMINDER_TOP_K = 8
 
@@ -94,11 +97,18 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
       ? context.options.retentionDays
       : 30
   const disposed = { value: false }
+  const registrations: GuardRegistration[] = []
   const key = (sessionID: string) => `${STORAGE_PREFIX}${sessionID}`
 
   async function load(sessionID: string): Promise<SessionRecord> {
     const raw = (await context.storage.get(key(sessionID))) as SessionRecord | undefined
-    if (raw && Array.isArray(raw.entries)) return raw
+    if (raw && Array.isArray(raw.entries)) {
+      // Defensive: drop malformed entries so one corrupt record cannot throw on every request.
+      const entries = raw.entries.filter(
+        e => !!e && typeof e.text === "string" && typeof e.addedAt === "number",
+      )
+      return { ...raw, entries }
+    }
     return { entries: [], updatedAt: Date.now() }
   }
 
@@ -128,7 +138,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
       let cursor: string | undefined
       let scanned = 0
       let removed = 0
+      let pages = 0
       do {
+        if (++pages > MAX_SWEEP_PAGES) break // runaway-host guard: never hang the compaction hook
         const page = await scan.call(
           context.storage,
           cursor ? { prefix: STORAGE_PREFIX, after: cursor } : { prefix: STORAGE_PREFIX },
@@ -136,18 +148,20 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
         for (const entry of page.entries ?? []) {
           if (entry.key === GC_META_KEY) continue // the meta record must not evict itself
           scanned++
-          const stale = staleKeys(
-            [{ key: entry.key, record: entry.value as StoredRecordShape }],
-            Date.now(),
-            retentionDays,
-          )
+          // Re-read before deleting: the scan page is a snapshot and another process may have
+          // refreshed this record in between (TOCTOU). Delete only if it is STILL stale.
+          const current = (await context.storage.get(entry.key)) as StoredRecordShape | undefined
+          if (current === undefined) continue // already gone
+          const stale = staleKeys([{ key: entry.key, record: current }], Date.now(), retentionDays)
           if (stale.length > 0) {
             await context.storage.remove(entry.key)
             removed++
           }
         }
-        cursor = page.next
-      } while (cursor)
+        const next = page.next
+        if (!next || next === cursor) break // no progress: bail instead of looping forever
+        cursor = next
+      } while (true)
       await context.storage.set(GC_META_KEY, { ...status, ok: true, scanned, removed })
     } catch (e) {
       try {
@@ -160,48 +174,76 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
 
   // --- compaction hook: capture user verbatims + remind the summarizer ---
   try {
-    await context.session.hook("compaction", async (event: CompactionEvent) => {
+    registrations.push(
+      await context.session.hook("compaction", async (event: CompactionEvent) => {
       if (disposed.value) return
-      const incoming = event.messages
-        .map(userMessageText)
-        .filter((text): text is string => typeof text === "string" && text.length > 0)
-        // role:"user" is polluted by host-injected content (notices, checkpoint replays, our own
-        // synthetics); capturing those would preserve noise verbatim. See looksLikeHostInjected.
-        .filter(text => !looksLikeHostInjected(text))
-        .map(text => toEntry({ text }))
-      if (incoming.length === 0) return
+      try {
+        const incoming = event.messages
+          .map(userMessageText)
+          .filter((text): text is string => typeof text === "string" && text.length > 0)
+          // role:"user" is polluted by host-injected content (notices, checkpoint replays, our own
+          // synthetics); capturing those would preserve noise verbatim. See looksLikeHostInjected.
+          .filter(text => !looksLikeHostInjected(text))
+          .map(text => toEntry({ text }))
+        if (incoming.length === 0) return
 
-      const record = await load(event.sessionID)
-      const merged = dedupe(incoming, record.entries).map(entry => ({
-        ...entry,
-        // Entries that matter (marked or language-matched) survive one more compaction.
-        survived: entry.pinned || hasLanguageMarkers(entry.text) ? entry.survived + 1 : entry.survived,
-      }))
-      const budgeted = applyBudget(merged, maxChars)
-      await save(event.sessionID, { entries: budgeted, updatedAt: Date.now() })
+        const record = await load(event.sessionID)
+        const merged = dedupe(incoming, record.entries).map(entry => ({
+          ...entry,
+          // Entries that matter (marked or language-matched) survive one more compaction.
+          survived: entry.pinned || hasLanguageMarkers(entry.text) ? entry.survived + 1 : entry.survived,
+        }))
+        const budgeted = applyBudget(merged, maxChars)
+        await save(event.sessionID, { entries: budgeted, updatedAt: Date.now() })
 
-      // Remind the summarizer to carry the most important entries verbatim.
-      if (!event.system.some(part => part.text.includes("[Compaction Guard]"))) {
-        event.system.push({ type: "text", text: reminderBlock(budgeted.slice(0, REMINDER_TOP_K)) })
+        // Remind the summarizer to carry the most important entries verbatim (top-K by score,
+        // NOT the oldest — applyBudget returns entries in addedAt order).
+        if (!event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]"))) {
+          const top = [...budgeted]
+            .sort((a, b) => score(b, budgeted) - score(a, budgeted))
+            .slice(0, REMINDER_TOP_K)
+          event.system.push({ type: "text", text: reminderBlock(top) })
+        }
+      } catch (e) {
+        // Containment: one corrupt record or a failed save must never break the host's compaction.
+        try {
+          await context.storage.set(STATUS_META_KEY, { at: Date.now(), path: "compaction", error: String(e) })
+        } catch {
+          // storage itself is broken; nothing more we can do
+        }
+      } finally {
+        // Cross-session GC piggybacks on compaction — fire-and-forget: awaiting it here would
+        // widen the early-end_turn race window (v2.4.5 resolves the ACP prompt before async
+        // hook work finishes, and a rapid next prompt hits "already has an active prompt").
+        void sweepExpired()
       }
-
-      // Cross-session GC piggybacks on compaction: sweeps are rare and bounded.
-      await sweepExpired()
-    })
+      }),
+    )
   } catch {
     // Host predates the session compaction hook.
   }
 
   // --- context hook: reinject preserved statements into every model request ---
   try {
-    await context.session.hook("context", async (event: ContextEvent) => {
+    registrations.push(
+      await context.session.hook("context", async (event: ContextEvent) => {
       if (disposed.value) return
-      const record = (await context.storage.get(key(event.sessionID))) as SessionRecord | undefined
-      const entries = record?.entries ?? []
-      if (entries.length === 0) return
-      if (event.system.some(part => part.text.includes("[Compaction Guard]"))) return
-      event.system.push({ type: "text", text: retentionBlock(applyBudget(entries, maxChars)) })
-    })
+      try {
+        const record = (await context.storage.get(key(event.sessionID))) as SessionRecord | undefined
+        const entries = record?.entries ?? []
+        if (entries.length === 0) return
+        if (event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]"))) return
+        event.system.push({ type: "text", text: retentionBlock(applyBudget(entries, maxChars)) })
+      } catch (e) {
+        // Containment: reinjection failures must never break the model request.
+        try {
+          await context.storage.set(STATUS_META_KEY, { at: Date.now(), path: "context", error: String(e) })
+        } catch {
+          // storage itself is broken; nothing more we can do
+        }
+      }
+      }),
+    )
   } catch {
     // Host predates the context hook.
   }
@@ -224,6 +266,19 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
     }
   }
 
+  /** Capture/reinjection errors surfaced in /guard — containment must still be visible. */
+  async function statusNote(): Promise<string> {
+    try {
+      const st = (await context.storage.get(STATUS_META_KEY)) as
+        | { at?: number; path?: string; error?: string }
+        | undefined
+      if (!st?.error) return ""
+      return `\n(Last capture/reinjection ERROR at ${st.path ?? "?"} ${new Date(st.at ?? 0).toLocaleString()}: ${st.error})`
+    } catch {
+      return ""
+    }
+  }
+
   // --- /guard command: audit ---
   try {
     await context.command.transform(editor => {
@@ -231,6 +286,7 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
         name: "guard",
         description: "Show which user statements Compaction Guard has preserved for this session",
         execute: async input => {
+          if (disposed.value) return
           const record = (await context.storage.get(key(input.sessionID))) as SessionRecord | undefined
           const entries = record?.entries ?? []
           const body =
@@ -244,7 +300,7 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
                 ].join("\n")
           const report =
             `${body}\n\nPlease relay the text above to the user verbatim — do not add, drop, or paraphrase entries. ` +
-            `The user may not see this message directly.${await gcNote()}`
+            `The user may not see this message directly.${await gcNote()}${await statusNote()}`
           await context.session.synthetic({ sessionID: input.sessionID, text: report })
         },
       })
@@ -253,11 +309,15 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
     // Command registration is best-effort.
   }
 
-  // Initial sweep at load: clears residue from sessions that will never compact again.
-  await sweepExpired()
+  // Initial sweep at load — fire-and-forget: GC is opportunistic and must never delay plugin
+  // load or the first turn (a slow sweep once blocked the first model request for minutes).
+  void sweepExpired()
 
   return () => {
     disposed.value = true
+    for (const reg of registrations) {
+      void reg.dispose().catch(() => {})
+    }
   }
 }
 
@@ -274,7 +334,10 @@ export function userMessageText(message: unknown): string | undefined {
     (typeof m.role === "string" && m.role === "user") ||
     (m.type === "user" && typeof m.text === "string")
   if (!isUser) return undefined
-  if (typeof m.text === "string") return m.text
+  if (typeof m.text === "string") {
+    const text = m.text.trim()
+    return text.length > 0 ? text : undefined
+  }
   if (Array.isArray(m.content)) {
     const text = m.content
       .filter(
@@ -289,7 +352,10 @@ export function userMessageText(message: unknown): string | undefined {
       .trim()
     return text.length > 0 ? text : undefined
   }
-  if (typeof m.content === "string") return m.content
+  if (typeof m.content === "string") {
+    const text = m.content.trim()
+    return text.length > 0 ? text : undefined
+  }
   return undefined
 }
 

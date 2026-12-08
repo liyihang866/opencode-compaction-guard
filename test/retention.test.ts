@@ -52,7 +52,7 @@ describe("dedupe", () => {
 describe("looksLikeHostInjected (role:user pollution filter)", () => {
   test("matches this plugin's own synthetic output", () => {
     expect(looksLikeHostInjected("Compaction Guard: nothing preserved yet for this session")).toBe(true)
-    expect(looksLikeHostInjected("Compaction Guard — 2 preserved statement(s):\n1. rule")).toBe(false) // "—", not ":"
+    expect(looksLikeHostInjected("Compaction Guard — 2 preserved statement(s):\n1. rule")).toBe(true)
     expect(looksLikeHostInjected("[Compaction Guard] Verbatim user statements...")).toBe(true)
   })
   test("matches compaction checkpoint replays", () => {
@@ -103,7 +103,11 @@ describe("staleKeys (cross-session GC)", () => {
 
   test("evicts empty records regardless of age", () => {
     expect(staleKeys([{ key: "a", record: { entries: [], updatedAt: now } }], now, 30)).toEqual(["a"])
-    expect(staleKeys([{ key: "b", record: { updatedAt: now } }], now, 30)).toEqual(["b"])
+  })
+
+  test("keeps records of unknown shape (never delete data we cannot judge)", () => {
+    expect(staleKeys([{ key: "b", record: { updatedAt: now } }], now, 30)).toEqual([])
+    expect(staleKeys([{ key: "c", record: "corrupt" as unknown as { entries: [] } }], now, 30)).toEqual([])
   })
 
   test("keeps records whose updatedAt is missing or invalid", () => {
@@ -141,6 +145,21 @@ describe("budget", () => {
     const kept = applyBudget(entries, 100)
     expect(kept.map(e => e.text)).toContain("must keep: the deployment constraint")
     expect(kept.length).toBe(2)
+  })
+
+  test("pinned entries bypass the budget entirely (oversized included)", () => {
+    const big = "x".repeat(500)
+    const kept = applyBudget([entry(big, { addedAt: 1, pinned: true })], 100)
+    expect(kept).toHaveLength(1)
+    expect(kept[0]!.text).toBe(big)
+  })
+
+  test("oversized unpinned entries are truncated with an explicit marker, not dropped", () => {
+    const big = "y".repeat(500)
+    const kept = applyBudget([entry(big, { addedAt: 1 })], 100)
+    expect(kept).toHaveLength(1)
+    expect(kept[0]!.text.startsWith("yyy")).toBe(true)
+    expect(kept[0]!.text).toContain("[truncated")
   })
   test("entries that survived compactions outrank fresh chatter", () => {
     const entries = [

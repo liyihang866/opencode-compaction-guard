@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 — 2026-12-07
+
+Independent adversarial review (fresh-context red-team agent) fixes:
+
+- **fix(P1)**: /guard's own audit report (em-dash form) was capturable as a "user statement" — the filter now covers `Compaction Guard —` reports too, closing an unbounded report-growth loop. A test had codified the wrong behavior; corrected.
+- **fix(P1)**: GC TOCTOU — records are re-read before deletion, so a record refreshed by a concurrent process is no longer evicted from a stale scan snapshot.
+- **fix(P1)**: reminder injects the TOP-K entries by score, not the oldest 8 (applyBudget returns entries in addedAt order — `slice(0,K)` took the oldest).
+- **fix**: pinned statements bypass the budget entirely (README promise now holds for oversized pins); oversized unpinned entries are truncated with an explicit `…[truncated N chars]` marker instead of vanishing silently.
+- **fix**: GC never deletes records of unrecognized shape (previously treated as empty litter).
+- **fix**: block-dedup guards use prefix matching instead of substring — a foreign "[Compaction Guard]" mention elsewhere in system text no longer silently disables reminder/reinjection.
+- **fix**: capture/reinjection callbacks are contained (a corrupt stored record can no longer throw on every model request); errors surface in /guard via a `_status` meta record; `load()` sanitizes malformed entries.
+- **fix**: legacy message-shape branches trim text — no zero-length entries.
+- **chore**: GC pagination guard (max 50 pages + no-progress bail); hook registrations disposed on cleanup; /guard checks disposed; setup-time GC sweep is fire-and-forget (an awaited sweep once blocked the first model request for minutes via a stale shared-server lock).
+- **chore**: removed the unreachable "repeated emphasis" score bonus (dedupe merges identical texts before scoring) — documented priority is now pin > markers > survived > recency.
+
 ## 0.2.0 — 2026-12-07
 
 - **fix(critical)**: extract user text from the real host compaction message shape (`{id, role, content:[{type:"text",text}]}`). Capture previously matched a guessed `{type:"user",text}` shape and silently stored nothing — /guard always reported "nothing preserved" on the real `/compact` path.

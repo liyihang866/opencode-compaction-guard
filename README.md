@@ -35,7 +35,7 @@ opencode plugin -g opencode-compaction-guard
 | `maxChars` | `8000` | verbatim retention budget (chars) per session |
 | `retentionDays` | `30` | stored records older than this are removed by the GC sweep; `0` disables GC. Pins affect budget eviction only — the TTL is a privacy-first hard bound applied to every record |
 
-Mark a message as pinned by prefixing it with `!!` — pinned statements survive every compaction.
+Mark a message as pinned by prefixing it with `!!` — pinned statements survive every compaction and bypass the retention budget entirely. Oversized unpinned messages are kept truncated with an explicit `…[truncated N chars]` marker rather than dropped. Retention priority when the budget is tight: 📌 pin > constraint language > survived compactions > recency.
 
 ## Requirements
 
