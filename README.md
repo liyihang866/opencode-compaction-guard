@@ -22,11 +22,27 @@ anomalyco/opencode #54294, #49463, #67347, #59110).
 
 ## Install
 
-```bash
-opencode plugin -g opencode-compaction-guard
+Add to your opencode config (`opencode.json`) — for a GitHub-hosted repo:
+
+```json
+"plugins": [
+  "opencode-compaction-guard@git+https://github.com/YOU/opencode-compaction-guard.git"
+]
 ```
 
-(or add `"plugins": ["opencode-compaction-guard"]` to your opencode config)
+or for a local checkout:
+
+```json
+"plugins": ["/path/to/opencode-compaction-guard"]
+```
+
+Options use the object form:
+
+```json
+"plugins": [
+  { "package": "opencode-compaction-guard", "options": { "retentionDays": 14 } }
+]
+```
 
 ## Options
 
