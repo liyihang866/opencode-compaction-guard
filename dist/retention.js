@@ -25,6 +25,14 @@ export function looksLikeHostInjected(text) {
     return HOST_INJECTED_PREFIXES.some(prefix => trimmed.startsWith(prefix));
 }
 /**
+ * Messages likely carrying credentials. Only consulted when the user opts into
+ * `sensitive: "skip"` — the default ("verbatim") preserves everything by design.
+ */
+const SENSITIVE_HINTS = /api[-_ ]?key|passwd|password|secret|token|credential|私钥|密[码钥]|口令/i;
+export function looksSensitive(text) {
+    return SENSITIVE_HINTS.test(text);
+}
+/**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;
  * records with an EMPTY entries array are litter and always evicted. Records whose shape we

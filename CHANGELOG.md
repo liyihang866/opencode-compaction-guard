@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 — 2026-12-08
+
+Release-readiness pass:
+
+- **feat**: `sensitive` option — `"skip"` drops credential-looking messages from capture entirely; `"verbatim"` (default) keeps the product promise unchanged.
+- **feat**: `summarizerReminder` option — `false` disables the summarizer reminder (reinjection still runs). Used to prove the reinjection channel standalone: with the reminder off, the model still recalled a planted canary verbatim after compaction (channel-isolation experiment, P1-7 closed).
+- **feat**: verified the plugin-options config form (`{"package": ..., "options": {...}}`) end-to-end on the real host — options arrive intact (dumped via diagnostic plugin, not guessed).
+- **docs**: README security model + honest limitations (prefix-filter closed set, model-judgment nuance, effective retention priority).
+- Auto-compaction path re-verified on this build: 2 auto compactions, capture clean, canary recalled.
+
 ## 0.2.1 — 2026-12-07
 
 Independent adversarial review (fresh-context red-team agent) fixes:

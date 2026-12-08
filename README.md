@@ -34,8 +34,33 @@ opencode plugin -g opencode-compaction-guard
 |---|---|---|
 | `maxChars` | `8000` | verbatim retention budget (chars) per session |
 | `retentionDays` | `30` | stored records older than this are removed by the GC sweep; `0` disables GC. Pins affect budget eviction only — the TTL is a privacy-first hard bound applied to every record |
+| `sensitive` | `verbatim` | `skip` drops messages that look like they carry credentials (passwords, keys, tokens) from capture entirely; the default preserves them verbatim, which is the product promise |
+| `summarizerReminder` | `true` | push a verbatim-preservation reminder into the summarizer's system; `false` disables it (reinjection still runs) |
+
+Config form:
+
+```json
+"plugins": [
+  { "package": "opencode-compaction-guard", "options": { "retentionDays": 14 } }
+]
+```
 
 Mark a message as pinned by prefixing it with `!!` — pinned statements survive every compaction and bypass the retention budget entirely. Oversized unpinned messages are kept truncated with an explicit `…[truncated N chars]` marker rather than dropped. Retention priority when the budget is tight: 📌 pin > constraint language > survived compactions > recency.
+
+## Security model
+
+Be aware of what "preserve verbatim" means operationally:
+
+- **Storage**: captured statements are plain-text JSON in OpenCode's own storage (`kv`), bounded by `retentionDays` (GC) and `maxChars` (budget). OpenCode already stores your full session on disk — this plugin adds a bounded, per-session copy.
+- **Model context**: preserved statements are injected into **every** model request. If you told the model a credential, the model keeps seeing it — that is the point (you asked it to remember and use it), but it widens the surface.
+- **/guard relay**: the audit output instructs the model to relay the list verbatim into the chat.
+- **Opt-out**: `sensitive: "skip"` stops credential-looking messages from being captured at all; `!!` pins and `retentionDays` give you manual bounds.
+
+## Limitations
+
+- Host-injected `role:"user"` content (OpenCode notices, compaction checkpoint replays, this plugin's own synthetics) is filtered by known prefixes — the compaction hook provides no structural discriminator (`metadata` is `null` on real hosts). A user typing one of those exact prefixes would be skipped too; new host notice wordings may slip through until patched.
+- Whether the model *volunteers* a preserved statement is ultimately model judgment. Reinjection and the reminder both push your exact words into context, but a summary that says "this was explicitly not recorded" can still win on a given request (observed once on a router-class model; the improved reinjection wording reversed it in later runs).
+- The "repeated emphasis" retention tier is not observable after dedupe merges identical texts; the effective priority is pin > constraint language > survived compactions > recency.
 
 ## Requirements
 

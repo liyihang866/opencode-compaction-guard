@@ -8,7 +8,7 @@
  *    request, so the assistant keeps seeing the user's exact words.
  *  - `/guard` command: audit what has been preserved (injected as a chat message).
  */
-import { applyBudget, dedupe, hasLanguageMarkers, looksLikeHostInjected, retentionBlock, reminderBlock, score, staleKeys, } from "./retention.js";
+import { applyBudget, dedupe, hasLanguageMarkers, looksLikeHostInjected, looksSensitive, retentionBlock, reminderBlock, score, staleKeys, } from "./retention.js";
 const STORAGE_PREFIX = "compaction-guard/";
 const GC_META_KEY = `${STORAGE_PREFIX}_gc`;
 const STATUS_META_KEY = `${STORAGE_PREFIX}_status`;
@@ -26,6 +26,12 @@ async function setupGuard(context) {
     const retentionDays = typeof context.options.retentionDays === "number" && context.options.retentionDays >= 0
         ? context.options.retentionDays
         : 30;
+    // sensitive: "verbatim" (default) preserves everything — that is the product promise;
+    // "skip" drops messages that look like they carry credentials from capture entirely.
+    const sensitiveMode = context.options.sensitive === "skip" ? "skip" : "verbatim";
+    // summarizerReminder: set false to disable the verbatim reminder pushed into the summarizer's
+    // system (reinjection still runs). Used for channel-isolation testing; default true.
+    const summarizerReminder = context.options.summarizerReminder !== false;
     const disposed = { value: false };
     const registrations = [];
     const key = (sessionID) => `${STORAGE_PREFIX}${sessionID}`;
@@ -113,6 +119,7 @@ async function setupGuard(context) {
                     // role:"user" is polluted by host-injected content (notices, checkpoint replays, our own
                     // synthetics); capturing those would preserve noise verbatim. See looksLikeHostInjected.
                     .filter(text => !looksLikeHostInjected(text))
+                    .filter(text => !(sensitiveMode === "skip" && looksSensitive(text)))
                     .map(text => toEntry({ text }));
                 if (incoming.length === 0)
                     return;
@@ -126,7 +133,7 @@ async function setupGuard(context) {
                 await save(event.sessionID, { entries: budgeted, updatedAt: Date.now() });
                 // Remind the summarizer to carry the most important entries verbatim (top-K by score,
                 // NOT the oldest — applyBudget returns entries in addedAt order).
-                if (!event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]"))) {
+                if (summarizerReminder && !event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]"))) {
                     const top = [...budgeted]
                         .sort((a, b) => score(b, budgeted) - score(a, budgeted))
                         .slice(0, REMINDER_TOP_K);

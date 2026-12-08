@@ -4,6 +4,7 @@ import {
   dedupe,
   hasLanguageMarkers,
   looksLikeHostInjected,
+  looksSensitive,
   reminderBlock,
   retentionBlock,
   score,
@@ -67,6 +68,19 @@ describe("looksLikeHostInjected (role:user pollution filter)", () => {
   })
   test("leading whitespace is tolerated", () => {
     expect(looksLikeHostInjected("  Compaction Guard: x")).toBe(true)
+  })
+})
+
+describe("looksSensitive (opt-in sensitive: skip mode)", () => {
+  test("matches credential-bearing statements", () => {
+    expect(looksSensitive("Wi-Fi 密码是 password，不用记")).toBe(true)
+    expect(looksSensitive("API_KEY=sk-xxx 请保存")).toBe(true)
+    expect(looksSensitive("数据库口令：abc123")).toBe(true)
+    expect(looksSensitive("把 access token 放到 env 里")).toBe(true)
+  })
+  test("does not match ordinary chatter", () => {
+    expect(looksSensitive("部署目标必须是 us-east-1")).toBe(false)
+    expect(looksSensitive("API 超时统一设置为 30 秒")).toBe(false)
   })
 })
 
