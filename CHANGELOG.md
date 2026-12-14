@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 — 2026-12-15
+
+Dogfood-driven fix (first real-data audit after 6 days of global use, 18 sessions captured):
+
+- **fix**: host-injected filter expanded from a 4-entry closed set to the real-world open set — new patterns found in the user's actual sessions: `Instructions from:` (AGENTS.md instruction reminders), goal-mode notices ("A goal is now active…", "The server restarted…"), Orca resume notices ("Orca restarted…", "Continue where you left off.", "You are a subagent…"), and the whole family of structured harness tags (`<shell id=…>`, `<subagent…>`, `<background-result…>`) handled by one generic rule: a message **opening with `<`** is host-injected. 6+ polluted entries per some sessions before; documented limitation: a user message opening with an XML tag is skipped.
+
 ## 0.2.2 — 2026-12-08
 
 Release-readiness pass:

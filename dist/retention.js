@@ -17,11 +17,25 @@ const HOST_INJECTED_PREFIXES = [
     "[Compaction Guard]",
     "Compaction Guard:",
     "Compaction Guard —",
-    "<conversation-checkpoint>",
+    "Instructions from:",
+    "A goal is now active",
+    "The server restarted",
+    "Orca restarted",
+    "Continue where you left off",
+    "You are a subagent",
     "Your last response hit the output token limit",
 ];
+/**
+ * Real-host pollution (dogfood 2026-12-15): role:"user" carries harness injections whose set is
+ * open-ended — known plain-text notices above, plus a family of structured tags that ALL start
+ * with "<" (<shell id=…>, <subagent…>, <background-result…>, <conversation-checkpoint>…).
+ * Real user messages rarely start with "<" — documented limitation (a user opening a message
+ * with an XML tag gets skipped).
+ */
 export function looksLikeHostInjected(text) {
     const trimmed = text.trimStart();
+    if (trimmed.startsWith("<"))
+        return true;
     return HOST_INJECTED_PREFIXES.some(prefix => trimmed.startsWith(prefix));
 }
 /**

@@ -56,6 +56,23 @@ describe("looksLikeHostInjected (role:user pollution filter)", () => {
     expect(looksLikeHostInjected("Compaction Guard — 2 preserved statement(s):\n1. rule")).toBe(true)
     expect(looksLikeHostInjected("[Compaction Guard] Verbatim user statements...")).toBe(true)
   })
+  test("matches real-host pollution found in dogfood (2026-12-15)", () => {
+    expect(looksLikeHostInjected("Instructions from: /Users/x/orca/AGENTS.md")).toBe(true)
+    expect(looksLikeHostInjected("A goal is now active for this session. Work until done.")).toBe(true)
+    expect(looksLikeHostInjected("The server restarted while you were working")).toBe(true)
+    expect(looksLikeHostInjected("Orca restarted. Resume the original unfinished task")).toBe(true)
+    expect(looksLikeHostInjected("Continue where you left off.")).toBe(true)
+    expect(looksLikeHostInjected("You are a subagent spawned by another session")).toBe(true)
+    expect(looksLikeHostInjected('<shell id="sh_1eda85489001DRjcHMAmpTwIBI" output="..."/>')).toBe(true)
+    expect(looksLikeHostInjected('<background-result kind="shell" id="sh_20d"/>')).toBe(true)
+    expect(looksLikeHostInjected('<subagent sessionID="ses_x"/>')).toBe(true)
+  })
+
+  test("documented limitation: a user message OPENING with an XML tag is skipped", () => {
+    expect(looksLikeHostInjected("<div> 怎么写")).toBe(true)
+    expect(looksLikeHostInjected("怎么写 <div> 标签")).toBe(false)
+  })
+
   test("matches compaction checkpoint replays", () => {
     expect(looksLikeHostInjected("<conversation-checkpoint>\n<summary>...")).toBe(true)
   })
