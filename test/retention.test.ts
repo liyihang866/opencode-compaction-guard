@@ -7,6 +7,7 @@ import {
   looksSensitive,
   reminderBlock,
   retentionBlock,
+  sanitizeEntries,
   score,
   staleKeys,
   type RetainedEntry,
@@ -98,6 +99,21 @@ describe("looksSensitive (opt-in sensitive: skip mode)", () => {
   test("does not match ordinary chatter", () => {
     expect(looksSensitive("部署目标必须是 us-east-1")).toBe(false)
     expect(looksSensitive("API 超时统一设置为 30 秒")).toBe(false)
+  })
+})
+
+describe("sanitizeEntries (self-healing load)", () => {
+  test("drops malformed, empty, and host-injected entries", () => {
+    const out = sanitizeEntries([
+      { text: "记住是数据库表", addedAt: 1, survived: 0, pinned: false },
+      { text: "Instructions from: /x/AGENTS.md", addedAt: 2, survived: 0, pinned: false },
+      { text: "", addedAt: 3, survived: 0, pinned: false },
+      { addedAt: 4 },
+      null,
+      { text: '<shell id="sh_1"/>', addedAt: 5, survived: 0, pinned: false },
+      { text: "先讨论，不动代码", addedAt: 6, survived: 0, pinned: false },
+    ] as unknown as RetainedEntry[])
+    expect(out.map(e => e.text)).toEqual(["记住是数据库表", "先讨论，不动代码"])
   })
 })
 

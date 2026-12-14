@@ -67,6 +67,19 @@ export interface StoredRecordShape {
   updatedAt?: number
 }
 
+/** Drop malformed and host-injected entries from a loaded record — self-heals data written before
+ *  the filter existed (dogfood records contained "Instructions from:" etc.). */
+export function sanitizeEntries(entries: unknown[]): RetainedEntry[] {
+  return (entries ?? []).filter(
+    (e): e is RetainedEntry =>
+      !!e &&
+      typeof (e as RetainedEntry).text === "string" &&
+      (e as RetainedEntry).text.length > 0 &&
+      typeof (e as RetainedEntry).addedAt === "number" &&
+      !looksLikeHostInjected((e as RetainedEntry).text),
+  )
+}
+
 /**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;

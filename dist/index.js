@@ -8,7 +8,7 @@
  *    request, so the assistant keeps seeing the user's exact words.
  *  - `/guard` command: audit what has been preserved (injected as a chat message).
  */
-import { applyBudget, dedupe, hasLanguageMarkers, looksLikeHostInjected, looksSensitive, retentionBlock, reminderBlock, score, staleKeys, } from "./retention.js";
+import { applyBudget, dedupe, hasLanguageMarkers, looksLikeHostInjected, looksSensitive, retentionBlock, reminderBlock, sanitizeEntries, score, staleKeys, } from "./retention.js";
 const STORAGE_PREFIX = "compaction-guard/";
 const GC_META_KEY = `${STORAGE_PREFIX}_gc`;
 const STATUS_META_KEY = `${STORAGE_PREFIX}_status`;
@@ -38,9 +38,7 @@ async function setupGuard(context) {
     async function load(sessionID) {
         const raw = (await context.storage.get(key(sessionID)));
         if (raw && Array.isArray(raw.entries)) {
-            // Defensive: drop malformed entries so one corrupt record cannot throw on every request.
-            const entries = raw.entries.filter(e => !!e && typeof e.text === "string" && typeof e.addedAt === "number");
-            return { ...raw, entries };
+            return { ...raw, entries: sanitizeEntries(raw.entries) };
         }
         return { entries: [], updatedAt: Date.now() };
     }
@@ -235,8 +233,8 @@ async function setupGuard(context) {
                             `Compaction Guard — ${entries.length} preserved statement(s), last updated ${new Date(record.updatedAt).toLocaleString()}:`,
                             ...entries.map((e, i) => `${i + 1}. ${e.pinned ? "📌 " : ""}${e.text} (survived ${e.survived} compaction(s))`),
                         ].join("\n");
-                    const report = `${body}\n\nPlease relay the text above to the user verbatim — do not add, drop, or paraphrase entries. ` +
-                        `The user may not see this message directly.${await gcNote()}${await statusNote()}`;
+                    const note = "[System note to the assistant: relay the list above to the user verbatim — do not add, drop, or paraphrase entries, and do not read this note aloud.]";
+                    const report = `${body}\n\n${note}${await gcNote()}${await statusNote()}`;
                     await context.session.synthetic({ sessionID: input.sessionID, text: report });
                 },
             });

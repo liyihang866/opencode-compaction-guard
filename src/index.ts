@@ -17,6 +17,7 @@ import {
   looksSensitive,
   retentionBlock,
   reminderBlock,
+  sanitizeEntries,
   score,
   staleKeys,
   type RetainedEntry,
@@ -110,11 +111,7 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
   async function load(sessionID: string): Promise<SessionRecord> {
     const raw = (await context.storage.get(key(sessionID))) as SessionRecord | undefined
     if (raw && Array.isArray(raw.entries)) {
-      // Defensive: drop malformed entries so one corrupt record cannot throw on every request.
-      const entries = raw.entries.filter(
-        e => !!e && typeof e.text === "string" && typeof e.addedAt === "number",
-      )
-      return { ...raw, entries }
+      return { ...raw, entries: sanitizeEntries(raw.entries) }
     }
     return { entries: [], updatedAt: Date.now() }
   }
@@ -306,9 +303,9 @@ async function setupGuard(context: GuardContext): Promise<(() => void) | void> {
                     (e, i) => `${i + 1}. ${e.pinned ? "📌 " : ""}${e.text} (survived ${e.survived} compaction(s))`,
                   ),
                 ].join("\n")
-          const report =
-            `${body}\n\nPlease relay the text above to the user verbatim — do not add, drop, or paraphrase entries. ` +
-            `The user may not see this message directly.${await gcNote()}${await statusNote()}`
+          const note =
+            "[System note to the assistant: relay the list above to the user verbatim — do not add, drop, or paraphrase entries, and do not read this note aloud.]"
+          const report = `${body}\n\n${note}${await gcNote()}${await statusNote()}`
           await context.session.synthetic({ sessionID: input.sessionID, text: report })
         },
       })

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 — 2026-12-15
+
+- **feat**: self-healing load — entries are sanitized on read (malformed + host-injected dropped), so records written before the filter existed heal automatically on next use.
+- **feat**: `bun run audit` — quantifies how many preserved statements are already gone from the model's post-compaction context ("would be lost without the plugin"). First run on 6 days of real data: 452 captured, 327 gone (284 real + 43 noise) ≈ 72% rescue rate.
+- **chore**: /guard relay instruction reworded as a bracketed system note (models were reading the instruction aloud).
+
 ## 0.2.3 — 2026-12-15
 
 Dogfood-driven fix (first real-data audit after 6 days of global use, 18 sessions captured):

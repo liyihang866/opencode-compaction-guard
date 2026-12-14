@@ -46,6 +46,15 @@ const SENSITIVE_HINTS = /api[-_ ]?key|passwd|password|secret|token|credential|ç§
 export function looksSensitive(text) {
     return SENSITIVE_HINTS.test(text);
 }
+/** Drop malformed and host-injected entries from a loaded record â€” self-heals data written before
+ *  the filter existed (dogfood records contained "Instructions from:" etc.). */
+export function sanitizeEntries(entries) {
+    return (entries ?? []).filter((e) => !!e &&
+        typeof e.text === "string" &&
+        e.text.length > 0 &&
+        typeof e.addedAt === "number" &&
+        !looksLikeHostInjected(e.text));
+}
 /**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;

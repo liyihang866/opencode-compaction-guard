@@ -1,6 +1,6 @@
 {
   "name": "opencode-compaction-guard",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Deterministic preservation of user messages across OpenCode compaction — verbatim capture at the compaction boundary, per-request reinjection, and an audit command.",
   "type": "module",
   "main": "./dist/index.js",
@@ -10,8 +10,10 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "audit": "bun scripts/audit-gone.ts"
   },
+  "audit": "bun scripts/audit-gone.ts",
   "keywords": ["opencode", "opencode-plugin", "compaction", "context", "plugin"],
   "license": "MIT",
   "devDependencies": {
