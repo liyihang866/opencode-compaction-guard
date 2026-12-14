@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test"
 import {
   applyBudget,
   dedupe,
+  guardBody,
   hasLanguageMarkers,
   looksLikeHostInjected,
   looksSensitive,
+  needsReinjection,
   reminderBlock,
   retentionBlock,
   sanitizeEntries,
@@ -114,6 +116,39 @@ describe("sanitizeEntries (self-healing load)", () => {
       { text: "先讨论，不动代码", addedAt: 6, survived: 0, pinned: false },
     ] as unknown as RetainedEntry[])
     expect(out.map(e => e.text)).toEqual(["记住是数据库表", "先讨论，不动代码"])
+  })
+})
+
+describe("guardBody (/guard listing cap)", () => {
+  const mk = (n: number) => Array.from({ length: n }, (_, i) => entry(`stmt ${i + 1}`, { addedAt: 1000 + i }))
+
+  test("small list shows all with header", () => {
+    const body = guardBody(mk(3), 5000)
+    expect(body).toContain("3 preserved statement(s)")
+    expect(body).toContain("stmt 3")
+    expect(body).not.toContain("showing latest")
+  })
+
+  test("long list shows only the latest max with a note (older stay injected)", () => {
+    const body = guardBody(mk(30), 5000, 20)
+    expect(body).toContain("30 preserved statement(s)")
+    expect(body).toContain("showing latest 20")
+    expect(body).toContain("stmt 30 (")
+    expect(body).not.toContain("stmt 1 (")
+  })
+
+  test("empty record → standard nothing line", () => {
+    expect(guardBody([], 5000)).toContain("nothing preserved yet")
+  })
+})
+
+describe("needsReinjection (skip already-in-system)", () => {
+  test("drops entries already verbatim in system", () => {
+    const out = needsReinjection([entry("rule A"), entry("rule B")], "system prompt\nrule A\nmore")
+    expect(out.map(e => e.text)).toEqual(["rule B"])
+  })
+  test("keeps everything when nothing matches", () => {
+    expect(needsReinjection([entry("rule A")], "unrelated system")).toHaveLength(1)
   })
 })
 

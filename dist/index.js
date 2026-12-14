@@ -8,7 +8,7 @@
  *    request, so the assistant keeps seeing the user's exact words.
  *  - `/guard` command: audit what has been preserved (injected as a chat message).
  */
-import { applyBudget, dedupe, hasLanguageMarkers, looksLikeHostInjected, looksSensitive, retentionBlock, reminderBlock, sanitizeEntries, score, staleKeys, } from "./retention.js";
+import { applyBudget, dedupe, guardBody, hasLanguageMarkers, looksLikeHostInjected, looksSensitive, needsReinjection, retentionBlock, reminderBlock, sanitizeEntries, score, staleKeys, } from "./retention.js";
 const STORAGE_PREFIX = "compaction-guard/";
 const GC_META_KEY = `${STORAGE_PREFIX}_gc`;
 const STATUS_META_KEY = `${STORAGE_PREFIX}_status`;
@@ -32,6 +32,9 @@ async function setupGuard(context) {
     // summarizerReminder: set false to disable the verbatim reminder pushed into the summarizer's
     // system (reinjection still runs). Used for channel-isolation testing; default true.
     const summarizerReminder = context.options.summarizerReminder !== false;
+    // announce: emit a short synthetic after each compaction so the capture moment is visible.
+    // Default on — the plugin's value is otherwise invisible; "announce": false disables.
+    const announce = context.options.announce !== false;
     const disposed = { value: false };
     const registrations = [];
     const key = (sessionID) => `${STORAGE_PREFIX}${sessionID}`;
@@ -129,6 +132,13 @@ async function setupGuard(context) {
                 }));
                 const budgeted = applyBudget(merged, maxChars);
                 await save(event.sessionID, { entries: budgeted, updatedAt: Date.now() });
+                // Make the invisible moment visible (default on; "announce": false to disable).
+                if (announce !== false) {
+                    await context.session.synthetic({
+                        sessionID: event.sessionID,
+                        text: `Compaction Guard: captured ${incoming.length} statement(s) at this compaction (total preserved: ${budgeted.length}).`,
+                    });
+                }
                 // Remind the summarizer to carry the most important entries verbatim (top-K by score,
                 // NOT the oldest — applyBudget returns entries in addedAt order).
                 if (summarizerReminder && !event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]"))) {
@@ -170,7 +180,13 @@ async function setupGuard(context) {
                     return;
                 if (event.system.some(part => part.text.trimStart().startsWith("[Compaction Guard]")))
                     return;
-                event.system.push({ type: "text", text: retentionBlock(applyBudget(entries, maxChars)) });
+                // Skip reinjecting statements that are already verbatim in system (e.g. copied into
+                // AGENTS.md) — duplicates cost tokens and add noise on every request.
+                const systemText = event.system.map(part => part.text).join("\n");
+                const visible = needsReinjection(entries, systemText);
+                if (visible.length === 0)
+                    return;
+                event.system.push({ type: "text", text: retentionBlock(applyBudget(visible, maxChars)) });
             }
             catch (e) {
                 // Containment: reinjection failures must never break the model request.
@@ -227,15 +243,31 @@ async function setupGuard(context) {
                         return;
                     const record = (await context.storage.get(key(input.sessionID)));
                     const entries = record?.entries ?? [];
-                    const body = entries.length === 0
-                        ? "Compaction Guard: nothing preserved yet for this session (no compaction has run, or nothing was captured)."
-                        : [
-                            `Compaction Guard — ${entries.length} preserved statement(s), last updated ${new Date(record.updatedAt).toLocaleString()}:`,
-                            ...entries.map((e, i) => `${i + 1}. ${e.pinned ? "📌 " : ""}${e.text} (survived ${e.survived} compaction(s))`),
-                        ].join("\n");
+                    const body = guardBody(entries, record?.updatedAt ?? Date.now());
                     const note = "[System note to the assistant: relay the list above to the user verbatim — do not add, drop, or paraphrase entries, and do not read this note aloud.]";
                     const report = `${body}\n\n${note}${await gcNote()}${await statusNote()}`;
                     await context.session.synthetic({ sessionID: input.sessionID, text: report });
+                },
+            });
+            editor.add({
+                name: "guard-clear",
+                description: "Clear Compaction Guard's preserved record for this session",
+                execute: async (input) => {
+                    if (disposed.value)
+                        return;
+                    try {
+                        await context.storage.remove(key(input.sessionID));
+                        await context.session.synthetic({
+                            sessionID: input.sessionID,
+                            text: "Compaction Guard: preserved record cleared for this session. Future compactions start capturing from scratch.",
+                        });
+                    }
+                    catch (e) {
+                        await context.session.synthetic({
+                            sessionID: input.sessionID,
+                            text: `Compaction Guard: clear failed — ${String(e)}`,
+                        });
+                    }
                 },
             });
         });

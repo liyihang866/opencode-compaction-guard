@@ -52,6 +52,12 @@ Options use the object form:
 | `retentionDays` | `30` | stored records older than this are removed by the GC sweep; `0` disables GC. Pins affect budget eviction only — the TTL is a privacy-first hard bound applied to every record |
 | `sensitive` | `verbatim` | `skip` drops messages that look like they carry credentials (passwords, keys, tokens) from capture entirely; the default preserves them verbatim, which is the product promise |
 | `summarizerReminder` | `true` | push a verbatim-preservation reminder into the summarizer's system; `false` disables it (reinjection still runs) |
+| `announce` | `true` | emit a short synthetic after each compaction ("captured N statement(s), total M") so the capture moment is visible; `false` disables. Note: the model may respond to the announcement, adding one short turn per compaction |
+
+## Commands
+
+- `/guard` — show what has been preserved for this session (latest 20 entries; older ones stay injected)
+- `/guard-clear` — clear this session's preserved record (deletion right; GC remains the automatic bound)
 
 Config form:
 

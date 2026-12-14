@@ -55,6 +55,27 @@ export function sanitizeEntries(entries) {
         typeof e.addedAt === "number" &&
         !looksLikeHostInjected(e.text));
 }
+/** /guard listing body: at most the latest `max` entries (chronological); older ones are noted in
+ *  the header but remain injected into every request. Empty record → the standard "nothing" line. */
+export function guardBody(entries, updatedAt, max = 20) {
+    if (entries.length === 0) {
+        return "Compaction Guard: nothing preserved yet for this session (no compaction has run, or nothing was captured).";
+    }
+    const sorted = [...entries].sort((a, b) => a.addedAt - b.addedAt);
+    const shown = sorted.slice(-max);
+    const head = entries.length > max
+        ? `Compaction Guard — ${entries.length} preserved statement(s), showing latest ${max} (older ones are still injected into every request), last updated ${new Date(updatedAt).toLocaleString()}:`
+        : `Compaction Guard — ${entries.length} preserved statement(s), last updated ${new Date(updatedAt).toLocaleString()}:`;
+    return [
+        head,
+        ...shown.map((e, i) => `${i + 1}. ${e.pinned ? "📌 " : ""}${e.text} (survived ${e.survived} compaction(s))`),
+    ].join("\n");
+}
+/** Entries NOT already present verbatim in the system text — those still need reinjection.
+ *  Statements already in system (e.g. copied into AGENTS.md) are skipped to save tokens. */
+export function needsReinjection(entries, systemText) {
+    return entries.filter(e => !systemText.includes(e.text));
+}
 /**
  * Cross-session GC: which stored records should be deleted now.
  * Privacy-first hard bound: records older than `retentionDays` are evicted regardless of pins;

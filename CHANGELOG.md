@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.5 — 2026-12-15
+
+- **feat**: `/guard-clear` — clear this session's preserved record (deletion right; previously only the 30-day GC could remove data).
+- **feat**: `announce` option (default on) — a short synthetic after each compaction ("captured N, total M") makes the invisible moment visible; `false` disables. Real-host note: the model may respond to the announcement with one short turn.
+- **feat**: `/guard` listing capped at the latest 20 entries (older ones noted in the header but still injected).
+- **feat**: reinjection skips statements already verbatim in system text (e.g. copied into AGENTS.md) — saves per-request tokens.
+- **chore**: `scripts/e2e-probe.ts` — the ACP end-to-end probe is now part of the repo (no more /tmp evaporation). Prompt wording follows the no-persistence-inducement rule (playbook G.5); a first draft violated it and wrote rules into the user's global AGENTS.md — reverted and re-worded to "本会话内使用".
+
 ## 0.2.4 — 2026-12-15
 
 - **feat**: self-healing load — entries are sanitized on read (malformed + host-injected dropped), so records written before the filter existed heal automatically on next use.
