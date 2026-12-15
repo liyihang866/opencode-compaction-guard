@@ -3,7 +3,7 @@
 ## 0.2.6 — 2026-12-15
 
 - **fix**: sensitive-hint regex contained a stray session-placeholder token in place of the word for password; English password mentions were missed by sensitive-skip mode. Tests de-placeholdered; repo audited for remaining session tokens.
-- **chore**: public-release kit — SECURITY.md (private disclosure policy + scope), CONTRIBUTING.md (ground rules incl. "never guess host shapes"), bug/feature issue templates, PR template, CODEOWNERS, .editorconfig, package repository/bugs/homepage/files metadata. GitHub handle (see git remote after creation) `YOUR_GITHUB_HANDLE` to be replaced at repo creation.
+- **chore**: public-release kit — SECURITY.md (private disclosure policy + scope), CONTRIBUTING.md (ground rules incl. "never guess host shapes"), bug/feature issue templates, PR template, CODEOWNERS, .editorconfig, package repository/bugs/homepage/files metadata. GitHub handle (see git remote after creation) `liyihang866` to be replaced at repo creation.
 
 ## 0.2.5 — 2026-12-15
 

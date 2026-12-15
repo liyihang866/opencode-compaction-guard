@@ -1,6 +1,6 @@
 # opencode-compaction-guard
 
-[![CI](https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard/actions/workflows/ci.yml)
+[![CI](https://github.com/liyihang866/opencode-compaction-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/liyihang866/opencode-compaction-guard/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Deterministic preservation of user messages across OpenCode compaction — verbatim capture at the
@@ -29,7 +29,7 @@ Add to your opencode config (`opencode.json`) — for a GitHub-hosted repo:
 
 ```json
 "plugins": [
-  "opencode-compaction-guard@git+https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard.git"
+  "opencode-compaction-guard@git+https://github.com/liyihang866/opencode-compaction-guard.git"
 ]
 ```
 
