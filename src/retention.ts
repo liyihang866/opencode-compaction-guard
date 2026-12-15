@@ -55,7 +55,7 @@ export function looksLikeHostInjected(text: string): boolean {
  * Messages likely carrying credentials. Only consulted when the user opts into
  * `sensitive: "skip"` — the default ("verbatim") preserves everything by design.
  */
-const SENSITIVE_HINTS = /api[-_ ]?key|passwd|password|secret|token|credential|私钥|密[码钥]|口令/i
+const SENSITIVE_HINTS = /api[-_ ]?key|passw(or)?d|secret|token|credential|私钥|密[码钥]|口令/i
 
 export function looksSensitive(text: string): boolean {
   return SENSITIVE_HINTS.test(text)

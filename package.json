@@ -1,12 +1,26 @@
 {
   "name": "opencode-compaction-guard",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Deterministic preservation of user messages across OpenCode compaction — verbatim capture at the compaction boundary, per-request reinjection, and an audit command.",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard.git"
+  },
+  "bugs": {
+    "url": "https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard/issues"
+  },
+  "homepage": "https://github.com/YOUR_GITHUB_HANDLE/opencode-compaction-guard#readme",
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

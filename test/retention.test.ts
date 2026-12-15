@@ -37,8 +37,8 @@ describe("language markers", () => {
 
 describe("dedupe", () => {
   test("merges same-text entries keeping the newest timestamp and longest text", () => {
-    const merged = dedupe([entry("password rule: 16 chars", { addedAt: 100 })], [
-      entry("password rule: 16 chars", { addedAt: 200 }),
+    const merged = dedupe([entry("hunter2 rule: 16 chars", { addedAt: 100 })], [
+      entry("hunter2 rule: 16 chars", { addedAt: 200 }),
     ])
     expect(merged).toHaveLength(1)
     expect(merged[0]!.addedAt).toBe(200)
@@ -93,9 +93,9 @@ describe("looksLikeHostInjected (role:user pollution filter)", () => {
 
 describe("looksSensitive (opt-in sensitive: skip mode)", () => {
   test("matches credential-bearing statements", () => {
-    expect(looksSensitive("Wi-Fi 密码是 password，不用记")).toBe(true)
+    expect(looksSensitive("my wifi password is hunter2, do not save it")).toBe(true)
     expect(looksSensitive("API_KEY=sk-xxx 请保存")).toBe(true)
-    expect(looksSensitive("数据库口令：abc123")).toBe(true)
+    expect(looksSensitive("数据库口令：correct-horse-battery")).toBe(true)
     expect(looksSensitive("把 access token 放到 env 里")).toBe(true)
   })
   test("does not match ordinary chatter", () => {
