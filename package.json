@@ -13,7 +13,6 @@
     "test": "bun test",
     "audit": "bun scripts/audit-gone.ts"
   },
-  "audit": "bun scripts/audit-gone.ts",
   "keywords": ["opencode", "opencode-plugin", "compaction", "context", "plugin"],
   "license": "MIT",
   "devDependencies": {
